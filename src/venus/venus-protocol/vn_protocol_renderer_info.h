@@ -40,6 +40,7 @@ struct vn_info_extension_table {
          bool EXT_extended_dynamic_state3;
          bool EXT_external_memory_acquire_unmodified;
          bool EXT_external_memory_dma_buf;
+         bool EXT_external_memory_metal;
          bool EXT_filter_cubic;
          bool EXT_fragment_shader_interlock;
          bool EXT_global_priority;
