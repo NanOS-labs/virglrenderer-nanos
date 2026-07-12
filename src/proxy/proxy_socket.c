@@ -49,7 +49,8 @@ proxy_socket_pair(int out_fds[static 2])
 #endif
    int ret = socketpair(AF_UNIX, type, 0, out_fds);
    if (ret) {
-      proxy_log("failed to create socket pair");
+      proxy_log("failed to create socket pair: %s", strerror(errno));
+      proxy_log("errno=%d (AF_UNIX=%d, SOCK_SEQPACKET=%d)", errno, AF_UNIX, SOCK_SEQPACKET);
       return false;
    }
 
