@@ -2922,6 +2922,10 @@ int vrend_create_sampler_view(struct vrend_context *ctx,
            for (unsigned int i = 0; i < 4; ++i) {
               glTexParameteri(view->target, GL_TEXTURE_SWIZZLE_R + i, view->gl_swizzle[i]);
            }
+        } else if (vrend_state.use_core_profile) {
+           for (unsigned int i = 0; i < 4; ++i) {
+              glTexParameteri(view->target, GL_TEXTURE_SWIZZLE_R + i, view->gl_swizzle[i]);
+           }
         } else
            glTexParameteriv(view->target, GL_TEXTURE_SWIZZLE_RGBA, view->gl_swizzle);
         if (util_format_is_srgb(view->format) &&
@@ -3793,6 +3797,12 @@ void vrend_set_single_sampler_view(struct vrend_context *ctx,
                   for (unsigned int i = 0; i < 4; ++i) {
                      if (tex->cur_swizzle[i] != view->gl_swizzle[i]) {
                          glTexParameteri(view->texture->target, GL_TEXTURE_SWIZZLE_R + i, view->gl_swizzle[i]);
+                     }
+                  }
+               } else if (vrend_state.use_core_profile) {
+                  for (unsigned int i = 0; i < 4; ++i) {
+                     if (tex->cur_swizzle[i] != view->gl_swizzle[i]) {
+                        glTexParameteri(view->texture->target, GL_TEXTURE_SWIZZLE_R + i, view->gl_swizzle[i]);
                      }
                   }
                } else
@@ -5340,6 +5350,10 @@ static GLuint vrend_draw_bind_samplers_shader(struct vrend_sub_context *sub_ctx,
             static const GLint swizzle[] = {GL_RED,GL_GREEN,GL_BLUE,GL_ALPHA};
             if (memcmp(tex->cur_swizzle, swizzle, 4 * sizeof(GLint))) {
                if (vrend_state.use_gles) {
+                  for (unsigned int i = 0; i < 4; ++i) {
+                     glTexParameteri(tview->texture->target, GL_TEXTURE_SWIZZLE_R + i, swizzle[i]);
+                  }
+               } else if (vrend_state.use_core_profile) {
                   for (unsigned int i = 0; i < 4; ++i) {
                      glTexParameteri(tview->texture->target, GL_TEXTURE_SWIZZLE_R + i, swizzle[i]);
                   }
@@ -7826,6 +7840,11 @@ int vrend_renderer_init(const struct vrend_if_cbs *cbs, uint32_t flags)
 
    if (vrend_state.use_gles) {
       vrend_build_format_list_gles();
+   } else if (vrend_state.use_core_profile) {
+      /* Desktop GL Core Profile: use standard GL format list.
+       * Note: Apple's OpenGL framework is frozen (2018), texture swizzle may be buggy.
+       * BGRA formats use shader swizzle via bgra-unified.patch instead. */
+      vrend_build_format_list_gl();
    } else {
       vrend_build_format_list_gl();
    }
