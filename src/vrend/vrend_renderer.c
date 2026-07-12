@@ -4226,7 +4226,8 @@ static bool vrend_get_swizzle(struct vrend_sampler_view *view,
    } else {
       switch (view->format) {
       case VIRGL_FORMAT_A8_UNORM:
-         if (vrend_state.use_gles) {
+         if (vrend_state.use_gles ||
+             vrend_state.use_core_profile) {
             memcpy(swizzle, OOOR, sizeof(OOOR));
             return true;
          }
@@ -4392,7 +4393,9 @@ static inline void vrend_fill_shader_key(struct vrend_sub_context *sub_ctx,
          vrend_shader_sampler_views_mask_set(key->sampler_views_emulated_rect_mask, i);
       }
 
-      if (view->texture->target == GL_TEXTURE_BUFFER) {
+      if (view->texture->target == GL_TEXTURE_BUFFER ||
+          (vrend_format_is_emulated_alpha(view->format) &&
+           vrend_state.use_core_profile)) {
          enum pipe_swizzle swizzle[4];
          if (vrend_get_swizzle(view, swizzle)) {
             vrend_shader_sampler_views_mask_set(key->sampler_views_lower_swizzle_mask, i);
