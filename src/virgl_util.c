@@ -147,9 +147,9 @@ const struct log_levels_lut {
 };
 
 #ifndef NDEBUG
-static enum virgl_log_level_flags virgl_log_level = VIRGL_LOG_LEVEL_WARNING;
+static enum virgl_log_level_flags virgl_log_level = VIRGL_LOG_LEVEL_DEBUG;
 #else
-static enum virgl_log_level_flags virgl_log_level = VIRGL_LOG_LEVEL_ERROR;
+static enum virgl_log_level_flags virgl_log_level = VIRGL_LOG_LEVEL_DEBUG;
 #endif
 static bool virgl_log_level_initialized = false;
 
