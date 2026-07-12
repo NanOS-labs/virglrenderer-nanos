@@ -416,6 +416,14 @@ int virgl_renderer_transfer_read_iov(uint32_t handle, uint32_t ctx_id,
    }
 }
 
+static int nanos_iov_ledger(void)
+{
+   static int on = -1;
+   if (on < 0)
+      on = getenv("NANOS_LEDGER") ? 1 : 0;
+   return on;
+}
+
 int virgl_renderer_resource_attach_iov(int res_handle, struct iovec *iov,
                                        int num_iovs)
 {
@@ -423,6 +431,12 @@ int virgl_renderer_resource_attach_iov(int res_handle, struct iovec *iov,
    struct virgl_resource *res = virgl_resource_lookup(res_handle);
    if (!res)
       return EINVAL;
+
+   if (nanos_iov_ledger())
+      fprintf(stderr, "[ledger] ATTACH res=%d iov0=%p niov=%d len0=%zu\n",
+              res_handle, num_iovs > 0 ? iov[0].iov_base : 0, num_iovs,
+              num_iovs > 0 ? iov[0].iov_len : 0),
+      fflush(stderr);
 
    return virgl_resource_attach_iov(res, iov, num_iovs);
 }
@@ -433,6 +447,11 @@ void virgl_renderer_resource_detach_iov(int res_handle, struct iovec **iov_p, in
    struct virgl_resource *res = virgl_resource_lookup(res_handle);
    if (!res)
       return;
+
+   if (nanos_iov_ledger())
+      fprintf(stderr, "[ledger] DETACH res=%d iov0=%p\n",
+              res_handle, res->iov_count > 0 ? res->iov[0].iov_base : 0),
+      fflush(stderr);
 
    if (iov_p)
       *iov_p = (struct iovec *)res->iov;
