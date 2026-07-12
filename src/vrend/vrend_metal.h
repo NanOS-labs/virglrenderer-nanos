@@ -19,6 +19,11 @@ struct vrend_metal_texture_description {
    unsigned bind;
    unsigned usage;
    uint32_t format;
+   /* Texture swizzle for formats like A8_UNORM (macOS 11.0+) */
+   unsigned char swizzle_red;    /* Default: 0 (MTLTextureSwizzleRed) */
+   unsigned char swizzle_green;  /* Default: 1 (MTLTextureSwizzleGreen) */
+   unsigned char swizzle_blue;   /* Default: 2 (MTLTextureSwizzleBlue) */
+   unsigned char swizzle_alpha;  /* Default: 3 (MTLTextureSwizzleAlpha) */
 };
 
 bool virgl_metal_create_texture(MTLDevice_id device,
