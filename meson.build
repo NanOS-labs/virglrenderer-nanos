@@ -93,7 +93,7 @@ if not with_host_windows and not with_host_darwin
     dl_dep = cc.find_library('dl', required : true)
   endif
 endif
-
+   all_languages = ['c']
 conf_data = configuration_data()
 conf_data.set('VERSION', meson.project_version())
 conf_data.set('_GNU_SOURCE', 1)
@@ -217,6 +217,14 @@ endif
 
 if cc.has_header('linux/udmabuf.h')
    conf_data.set('HAVE_LINUX_UDMABUF_H', 1)
+endif
+
+metal_dep = dependency('appleframeworks', modules : ['Metal'], required: false)
+if metal_dep.found()
+   conf_data.set('ENABLE_METAL', 1)
+   add_languages('objc', required: true, native: false)
+   objc = meson.get_compiler('objc')
+   all_languages += 'objc'
 endif
 
 foreach b : ['bswap32', 'bswap64', 'clz', 'clzll', 'expect', 'ffs', 'ffsll',
