@@ -5994,6 +5994,17 @@ int vrend_draw_vbo(struct vrend_context *ctx,
    struct vrend_resource *indirect_params_res = NULL;
    struct vrend_sub_context *sub_ctx = ctx->sub;
 
+   static int drawdbg = -1;
+   static int drawdbg_n = 0;
+   if (drawdbg < 0) drawdbg = getenv("NANOS_SC_DBG") ? 1 : 0;
+   if (drawdbg && drawdbg_n < 8) {
+      fprintf(stderr, "[DRAWDBG] vrend_draw_vbo #%d mode=%u count=%u start=%u indexed=%d instance=%u indirect=%u in_error=%d vbo_dirty=%d shader_dirty=%d prog=%p ve=%p\n",
+              drawdbg_n, info->mode, info->count, info->start, info->indexed,
+              info->instance_count, indirect_handle, ctx->in_error,
+              sub_ctx->vbo_dirty, sub_ctx->shader_dirty, (void*)sub_ctx->prog, (void*)sub_ctx->ve);
+      fflush(stderr);
+   }
+
    if (ctx->in_error)
       return ENOTRECOVERABLE;
 
@@ -6058,6 +6069,7 @@ int vrend_draw_vbo(struct vrend_context *ctx,
       program_select_result = vrend_select_program(sub_ctx, info->vertices_per_patch);
 
    if (!sub_ctx->prog || program_select_result == PROGRAMM_ERROR) {
+      if (drawdbg) fprintf(stderr, "[DRAWDBG] DROP missing shaders prog=%p select_result=%d\n", (void*)sub_ctx->prog, program_select_result), fflush(stderr);
       virgl_error("Dropping rendering due to missing shaders: %s\n", ctx->debug_name);
       return 0;
    }
@@ -6200,13 +6212,61 @@ int vrend_draw_vbo(struct vrend_context *ctx,
             glMultiDrawArraysIndirect(mode, (GLvoid const *)(uintptr_t)info->indirect.offset, info->indirect.draw_count, info->indirect.stride);
          else
             glDrawArraysIndirect(mode, (GLvoid const *)(uintptr_t)info->indirect.offset);
-      } else if (info->instance_count > 0) {
-         if (info->start_instance > 0)
-            glDrawArraysInstancedBaseInstance(mode, start, count, info->instance_count, info->start_instance);
-         else
-            glDrawArraysInstancedARB(mode, start, count, info->instance_count);
-      } else
-         glDrawArrays(mode, start, count);
+      } else {
+         int dbg = drawdbg && drawdbg_n < 8;
+         if (dbg) {
+            GLint cur_prog = 0, cur_vao = 0, cur_fbo = 0, va0en = -1, va0size = -1, va0buf = -1;
+            glGetIntegerv(GL_CURRENT_PROGRAM, &cur_prog);
+            glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &cur_vao);
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &cur_fbo);
+            glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &va0en);
+            glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_SIZE, &va0size);
+            glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &va0buf);
+            GLenum fbst = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+            GLint vp[4]={0,0,0,0}, sc[4]={0,0,0,0}, bufsz=-1;
+            GLboolean sctest=0, cull=0, depth=0, blend=0;
+            glGetIntegerv(GL_VIEWPORT, vp);
+            glGetIntegerv(GL_SCISSOR_BOX, sc);
+            sctest=glIsEnabled(GL_SCISSOR_TEST); cull=glIsEnabled(GL_CULL_FACE);
+            depth=glIsEnabled(GL_DEPTH_TEST); blend=glIsEnabled(GL_BLEND);
+            float vbytes[6]={0,0,0,0,0,0}; int gotv=0;
+            if (va0buf > 0) {
+               glBindBuffer(GL_ARRAY_BUFFER, va0buf); glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &bufsz);
+               if (bufsz >= 24) {
+                  void *p = glMapBufferRange(GL_ARRAY_BUFFER, 0, 24, GL_MAP_READ_BIT);
+                  if (p) { memcpy(vbytes, p, 24); glUnmapBuffer(GL_ARRAY_BUFFER); gotv=1; }
+               }
+            }
+            fprintf(stderr, "[DRAWDBG] DRAW branch=%s mode=%u count=%d inst=%u prog=%d vao=%d fbo=%d fbstatus=0x%x attr0{en=%d size=%d buf=%d bufsz=%d} vp=[%d,%d,%d,%d] scissor{test=%d box=[%d,%d,%d,%d]} cull=%d depth=%d blend=%d preGLerr=0x%x\n",
+                    (indirect_handle?"indirect":(info->instance_count>0?"instanced":"plain")),
+                    mode, count, info->instance_count, cur_prog, cur_vao, cur_fbo, fbst,
+                    va0en, va0size, va0buf, bufsz, vp[0],vp[1],vp[2],vp[3],
+                    sctest, sc[0],sc[1],sc[2],sc[3], cull, depth, blend, glGetError());
+            fprintf(stderr, "[DRAWDBG]   vbo2 gotv=%d verts=[%.2f,%.2f  %.2f,%.2f  %.2f,%.2f]\n",
+                    gotv, vbytes[0],vbytes[1],vbytes[2],vbytes[3],vbytes[4],vbytes[5]);
+            fflush(stderr);
+         }
+         if (indirect_handle) {
+            if (indirect_params_res)
+               glMultiDrawArraysIndirectCountARB(mode, (GLvoid const *)(uintptr_t)info->indirect.offset,
+                                                 info->indirect.indirect_draw_count_offset, info->indirect.draw_count, info->indirect.stride);
+            else if (info->indirect.draw_count > 1)
+               glMultiDrawArraysIndirect(mode, (GLvoid const *)(uintptr_t)info->indirect.offset, info->indirect.draw_count, info->indirect.stride);
+            else
+               glDrawArraysIndirect(mode, (GLvoid const *)(uintptr_t)info->indirect.offset);
+         } else if (info->instance_count > 0) {
+            if (info->start_instance > 0)
+               glDrawArraysInstancedBaseInstance(mode, start, count, info->instance_count, info->start_instance);
+            else
+               glDrawArraysInstancedARB(mode, start, count, info->instance_count);
+         } else
+            glDrawArrays(mode, start, count);
+         if (dbg) {
+            fprintf(stderr, "[DRAWDBG] post-DRAW GLerr=0x%x\n", glGetError());
+            fflush(stderr);
+            drawdbg_n++;
+         }
+      }
    } else {
       GLenum elsz;
       GLenum mode = info->mode;
@@ -7912,6 +7972,14 @@ int vrend_renderer_init(const struct vrend_if_cbs *cbs, uint32_t flags)
 #endif
 
    vrend_state.native_share_texture = flags & VREND_NATIVE_SHARE_TEXTURE;
+   /* NANOS EXPERIMENT: QEMU inits us with flags=0 (no NATIVE_SHARE_TEXTURE) on macOS, so the
+    * Metal zero-copy scanout texture is never created. Force it on to test whether that is the
+    * missing piece for 3D-resource scanout display. */
+   if (getenv("NANOS_FORCE_SHARE"))
+      vrend_state.native_share_texture = true;
+   if (getenv("NANOS_SC_DBG"))
+      fprintf(stderr, "[SCDBG] vrend_renderer_init flags=0x%x native_share_texture=%d\n",
+              flags, (int)vrend_state.native_share_texture), fflush(stderr);
 
    vrend_state.gbm_layout_feat = vrend_use_gbm_layout_feature(flags);
 
@@ -8736,24 +8804,41 @@ static void vrend_resource_metal_init(UNUSED struct vrend_resource *gr, UNUSED u
 {
 #if defined(ENABLE_METAL) && defined(HAVE_EPOXY_EGL_H)
    MTLTexture_id tex = NULL;
+   int scdbg = getenv("NANOS_SC_DBG") ? 1 : 0;
+   if (scdbg)
+      fprintf(stderr, "[SCDBG] metal_init res fmt=%u bind=0x%x %ux%u depth=%u level=%u samples=%u share=%d\n",
+              format, gr->base.bind, gr->base.width0, gr->base.height0, gr->base.depth0,
+              gr->base.last_level, gr->base.nr_samples, (int)vrend_state.native_share_texture), fflush(stderr);
 
-   if (!vrend_state.native_share_texture)
+   if (!vrend_state.native_share_texture) {
+      if (scdbg) fprintf(stderr, "[SCDBG] metal_init SKIP: native_share_texture off\n"), fflush(stderr);
       return;
+   }
 
-   if ((gr->base.bind & VIRGL_RES_BIND_SCANOUT) == 0)
+   if ((gr->base.bind & VIRGL_RES_BIND_SCANOUT) == 0) {
+      if (scdbg) fprintf(stderr, "[SCDBG] metal_init SKIP: no SCANOUT bind (bind=0x%x)\n", gr->base.bind), fflush(stderr);
       return;
+   }
 
-   if (gr->base.depth0 != 1 || gr->base.last_level != 0 || gr->base.nr_samples > 1)
+   if (gr->base.depth0 != 1 || gr->base.last_level != 0 || gr->base.nr_samples > 1) {
+      if (scdbg) fprintf(stderr, "[SCDBG] metal_init SKIP: dims depth=%u level=%u samples=%u\n",
+                         gr->base.depth0, gr->base.last_level, gr->base.nr_samples), fflush(stderr);
       return;
+   }
 
-   if (!virgl_egl_metal_create_texture(egl, &gr->base, format, &tex))
+   if (!virgl_egl_metal_create_texture(egl, &gr->base, format, &tex)) {
+      if (scdbg) fprintf(stderr, "[SCDBG] metal_init FAIL: create_texture\n"), fflush(stderr);
       goto fail;
+   }
 
    gr->egl_image = virgl_egl_metal_image_from_texture(egl, tex);
-   if (!gr->egl_image)
+   if (!gr->egl_image) {
+      if (scdbg) fprintf(stderr, "[SCDBG] metal_init FAIL: image_from_texture\n"), fflush(stderr);
       goto fail;
+   }
 
    gr->metal_texture = tex;
+   if (scdbg) fprintf(stderr, "[SCDBG] metal_init OK: metal_texture=%p egl_image set\n", (void*)tex), fflush(stderr);
 
    gr->storage_bits |= VREND_STORAGE_NATIVE_TEXTURE;
    gr->storage_bits |= VREND_STORAGE_EGL_IMAGE;
@@ -8854,9 +8939,16 @@ static int vrend_resource_alloc_texture(struct vrend_resource *gr,
       gr->storage_bits |= VREND_STORAGE_GL_IMMUTABLE;
 
    if (!image_oes) {
+      void *metal_img_dbg;
       vrend_resource_d3d_init(gr, format);
       vrend_resource_metal_init(gr, format);
+      metal_img_dbg = gr->egl_image;
       vrend_resource_gbm_init(gr, format);
+      if (getenv("NANOS_SC_DBG"))
+         fprintf(stderr, "[SCDBG] alloc_texture bind=0x%x metal_egl=%p gbm_bo=%p final_egl=%p metal_tex=%p %s\n",
+                 gr->base.bind, metal_img_dbg, (void*)gr->gbm_bo, gr->egl_image,
+                 (void*)gr->metal_texture,
+                 (metal_img_dbg && gr->egl_image != metal_img_dbg) ? "GBM-OVERWROTE-METAL" : "ok"), fflush(stderr);
       if (gr->gbm_bo && !has_bit(gr->storage_bits, VREND_STORAGE_EGL_IMAGE))
          return 0;
 
@@ -9485,6 +9577,21 @@ static int vrend_renderer_transfer_write_iov(struct vrend_context *ctx,
 {
    void *data;
 
+   {
+      static int twdbg = -1, twdbg_n = 0;
+      if (twdbg < 0) twdbg = getenv("NANOS_SC_DBG") ? 1 : 0;
+      if (twdbg && twdbg_n < 40 && !(res->target == GL_TEXTURE_2D && info->box->width >= 1000)) {
+         unsigned char bytes[12]={0}; int nb = info->box->width; if (nb>12) nb=12;
+         if (iov && iov[0].iov_base && (info->offset + (uint64_t)nb) <= iov[0].iov_len)
+            memcpy(bytes, (char*)iov[0].iov_base + info->offset, nb);
+         fprintf(stderr, "[TWDBG] tw res gl_id=%u target=0x%x storage=0x%x w=%d h=%d off=%llu niov=%d bytes=[%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x]\n",
+                 res->gl_id, res->target, res->storage_bits, info->box->width, info->box->height,
+                 (unsigned long long)info->offset, num_iovs,
+                 bytes[0],bytes[1],bytes[2],bytes[3],bytes[4],bytes[5],bytes[6],bytes[7],bytes[8],bytes[9],bytes[10],bytes[11]);
+         fflush(stderr); twdbg_n++;
+      }
+   }
+
    if ((is_only_bit(res->storage_bits, VREND_STORAGE_GUEST_MEMORY) ||
        has_bit(res->storage_bits, VREND_STORAGE_HOST_SYSTEM_MEMORY)) && res->iov) {
       return vrend_copy_iovec(iov, num_iovs, info->offset,
@@ -9508,13 +9615,24 @@ static int vrend_renderer_transfer_write_iov(struct vrend_context *ctx,
       if (!info->synchronized)
          map_flags |= GL_MAP_UNSYNCHRONIZED_BIT;
 
+      static int bufdbg = -1, bufdbg_n = 0;
+      if (bufdbg < 0) bufdbg = getenv("NANOS_SC_DBG") ? 1 : 0;
       glBindBufferARB(res->target, res->gl_id);
       data = glMapBufferRange(res->target, info->box->x, info->box->width, map_flags);
       if (data == NULL) {
+         if (bufdbg) fprintf(stderr, "[BUFDBG] MAP FAILED gl_id=%u target=0x%x x=%d w=%d sync=%d -> fallback\n", res->gl_id, res->target, info->box->x, info->box->width, info->synchronized), fflush(stderr);
          virgl_error("Map failed for element buffer\n");
          vrend_read_from_iovec_cb(iov, num_iovs, info->offset, info->box->width, &iov_buffer_upload, &d);
       } else {
          vrend_read_from_iovec(iov, num_iovs, info->offset, data, info->box->width);
+         if (bufdbg && bufdbg_n < 12 && info->box->width <= 256) {
+            float *fp = (float*)data; int nf = info->box->width/4; if (nf > 6) nf = 6;
+            fprintf(stderr, "[BUFDBG] BUF write gl_id=%u target=0x%x x=%d w=%d off=%llu iovbase0=%p iovlen0=%zu niov=%d floats=[",
+                    res->gl_id, res->target, info->box->x, info->box->width,
+                    (unsigned long long)info->offset, iov?iov[0].iov_base:0, iov?iov[0].iov_len:0, num_iovs);
+            for (int k=0;k<nf;k++) fprintf(stderr, "%.2f ", fp[k]);
+            fprintf(stderr, "]\n"); fflush(stderr); bufdbg_n++;
+         }
          glUnmapBuffer(res->target);
       }
       glBindBufferARB(res->target, 0);
@@ -10298,6 +10416,20 @@ int vrend_transfer_inline_write(struct vrend_context *ctx,
                                 const struct vrend_transfer_info *info)
 {
    struct vrend_resource *res;
+
+   {
+      static int iwdbg = -1, iwn = 0;
+      if (iwdbg < 0) iwdbg = getenv("NANOS_SC_DBG") ? 1 : 0;
+      if (iwdbg && iwn < 12 && info->box && info->box->width >= 8 && info->box->width <= 64 && (!info->box->height || info->box->height == 1)) {
+         float f[6]={0,0,0,0,0,0}; int nf = info->box->width/4; if (nf>6) nf=6;
+         if (info->iovec && info->iovec[0].iov_base && (info->offset + (uint64_t)nf*4) <= info->iovec[0].iov_len)
+            memcpy(f, (char*)info->iovec[0].iov_base + info->offset, nf*4);
+         fprintf(stderr, "[IWDBG] inline_write dst=%u w=%d h=%d off=%llu niov=%d iovlen0=%zu f=[%.2f %.2f %.2f %.2f %.2f %.2f]\n",
+                 dst_handle, info->box->width, info->box->height, (unsigned long long)info->offset,
+                 info->iovec_cnt, info->iovec?info->iovec[0].iov_len:0, f[0],f[1],f[2],f[3],f[4],f[5]);
+         fflush(stderr); iwn++;
+      }
+   }
 
    res = vrend_renderer_ctx_res_lookup(ctx, dst_handle);
    if (!res) {
@@ -13728,6 +13860,11 @@ vrend_renderer_resource_metal_texture(struct pipe_resource *pres)
 {
    struct vrend_resource *res = (struct vrend_resource *)pres;
 
+   if (getenv("NANOS_SC_DBG"))
+      fprintf(stderr, "[SCDBG] get_metal_texture: share=%d metal_texture=%p bind=0x%x %ux%u fmt=%u\n",
+              (int)vrend_state.native_share_texture, (void*)res->metal_texture,
+              res->base.bind, res->base.width0, res->base.height0, res->base.format), fflush(stderr);
+
    if (!vrend_state.native_share_texture)
       return NULL;
    else
@@ -13961,6 +14098,13 @@ void vrend_renderer_borrow_texture_for_scanout(struct pipe_resource *pres)
    struct vrend_texture *tex = (struct vrend_texture *)pres;
    struct vrend_format_table *tex_conv = &tex_conv_table[tex->base.base.format];
 
+   if (getenv("NANOS_SC_DBG"))
+      fprintf(stderr, "[SCDBG] borrow_for_scanout: gl_id=%u target=0x%x fmt=%u %ux%u bind=0x%x metal_texture=%p need_swizzle=%d\n",
+              tex->base.gl_id, tex->base.target, tex->base.base.format,
+              tex->base.base.width0, tex->base.base.height0, tex->base.base.bind,
+              (void*)tex->base.metal_texture,
+              (int)(tex_conv->flags & VIRGL_TEXTURE_NEED_SWIZZLE)), fflush(stderr);
+
    assert(tex->base.target == GL_TEXTURE_2D);
    assert(!util_format_is_depth_or_stencil(tex->base.base.format));
 
@@ -13983,6 +14127,12 @@ void vrend_renderer_borrow_texture_for_scanout(struct pipe_resource *pres)
          tex->cur_srgb_decode = GL_DECODE_EXT;
       }
    }
+
+   /* NanOS: force the guest context's pending render to commit to the Metal texture BEFORE the
+    * (separate, non-shared) cocoa display context samples it. ANGLE/Metal defers the render pass,
+    * so without this the imported Metal texture is sampled empty (same deferral that makes
+    * glReadPixels of a rendered FBO return zero on this fork). */
+   glFinish();
 }
 
 int
